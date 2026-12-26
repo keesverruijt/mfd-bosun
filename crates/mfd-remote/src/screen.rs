@@ -871,3 +871,33 @@ mod tests {
         assert_eq!(m[0] & 0x03, 0x02);
     }
 }
+
+/// One tap on the plotter's screen, at fractions of its width and height: for scripts and tests, which
+/// have no page to tap on.
+pub async fn tap(
+    p: &Plotter,
+    mac: [u8; 6],
+    name: String,
+    x: f64,
+    y: f64,
+    long: bool,
+) -> Result<(), String> {
+    let screen = p
+        .screen
+        .clone()
+        .ok_or("no remote control of this chartplotter")?;
+    let mut c = screen
+        .connect(p.addr.ip(), &Client { name, mac })
+        .await
+        .map_err(|e| e.to_string())?;
+    // a unit that has to allow us first says so here; one that needs no asking never does
+    let mut access = c.access();
+    let allowed = access.wait_for(|a| matches!(a, Some(Access::Allowed)));
+    let _ = tokio::time::timeout(Duration::from_millis(1500), allowed).await;
+    handle(&mut c, &mut None, In::Tap(x, y, long))
+        .await
+        .map_err(|e| e.to_string())?;
+    // the unit reads the lift before the connection closes
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    Ok(())
+}

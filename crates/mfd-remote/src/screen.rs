@@ -49,6 +49,8 @@ struct Feed {
     /// When the stream was last restarted: shared, so that a page and a screenshot waiting on the same
     /// unit do not restart it in turn before an IDR frame can come.
     last_restart: Mutex<Option<Instant>>,
+    /// An RTSP session is being set up: a restart now would only throw away its progress.
+    starting: AtomicBool,
 }
 
 /// How long a restarted stream gets to send an IDR frame before it is restarted again.
@@ -80,6 +82,7 @@ impl Feeds {
             answered: AtomicBool::new(false),
             restart: Notify::new(),
             last_restart: Mutex::new(None),
+            starting: AtomicBool::new(false),
         });
         g.insert(serial.to_string(), feed.clone());
         tokio::spawn(self.clone().run(serial.to_string(), url, transport, feed));
@@ -110,9 +113,13 @@ impl Feeds {
         }
     }
 
-    /// Restarts the stream, unless it was restarted less than `RESTART_COOLDOWN` ago.
+    /// Restarts the stream, unless it is still starting or a restarted one has had less than
+    /// `RESTART_COOLDOWN` to send an IDR frame.
     fn restart(&self, serial: &str) {
         if let Some(f) = self.0.lock().unwrap_or_else(|e| e.into_inner()).get(serial) {
+            if f.starting.load(Ordering::Relaxed) {
+                return;
+            }
             let mut last = f.last_restart.lock().unwrap_or_else(|e| e.into_inner());
             if last.is_none_or(|t| t.elapsed() > RESTART_COOLDOWN) {
                 *last = Some(Instant::now());
@@ -204,7 +211,13 @@ async fn stream(
         Ok::<_, Box<dyn std::error::Error + Send + Sync>>((d, video))
     };
     // a unit whose RTSP server accepts the connection but never answers (seen on a Zeus3S)
+    feed.starting.store(true, Ordering::Relaxed);
     let started = tokio::time::timeout(RTSP_START_TIMEOUT, start).await;
+    // the cooldown of a restart counts from here: a slow start must not use it up
+    if let Some(t) = &mut *feed.last_restart.lock().unwrap_or_else(|e| e.into_inner()) {
+        *t = Instant::now();
+    }
+    feed.starting.store(false, Ordering::Relaxed);
     feed.answered
         .store(matches!(started, Ok(Ok(_))), Ordering::Relaxed);
     let (mut d, video) =
@@ -496,7 +509,8 @@ pub async fn key_frame(
     // from the first picture on, and since when
     let mut out: Vec<u8> = Vec::new();
     let mut started: Option<Instant> = None;
-    while since.elapsed() < limit {
+    // `limit` is for the first picture only: a late one still gets its settling time
+    while started.is_some() || since.elapsed() < limit {
         if let Some(t) = started {
             if t.elapsed() >= SCREENSHOT_SETTLE {
                 break;
@@ -911,6 +925,32 @@ mod tests {
         assert!((fx - 0.5).abs() < 1e-9 && (fy - 0.5).abs() < 1e-9);
         assert_eq!(to_frac(&p(0.0, 200.0), 800, 480), (0.0, 0.0));
         assert_eq!(to_frac(&p(1000.0, 0.0), 800, 480), (1.0, 0.0));
+    }
+
+    #[tokio::test]
+    async fn restarts_a_stream_once_and_not_while_it_starts() {
+        let feed = Arc::new(Feed {
+            frames: broadcast::channel(1).0,
+            restart: Notify::new(),
+            flowing: AtomicBool::new(true),
+            answered: AtomicBool::new(true),
+            last_restart: Mutex::new(None),
+            starting: AtomicBool::new(true),
+        });
+        let feeds = Feeds::default();
+        feeds.0.lock().unwrap().insert("x".into(), feed.clone());
+        let asked = || async {
+            tokio::time::timeout(Duration::from_millis(20), feed.restart.notified())
+                .await
+                .is_ok()
+        };
+        feeds.restart("x");
+        assert!(!asked().await, "still starting");
+        feed.starting.store(false, Ordering::Relaxed);
+        feeds.restart("x");
+        assert!(asked().await);
+        feeds.restart("x");
+        assert!(!asked().await, "within the cooldown");
     }
 
     #[test]

@@ -18,6 +18,7 @@
 //!   GET    /api/plotters/{serial}/backup/{WaypointsRoutesTracks.usr|Settings.set} -> a NOS unit's own backups
 //!   GET    /api/plotters/{serial}/screenshot.h264 -> about a second of its screen, as H.264 (see [`screen::key_frame`])
 //!   GET    /api/plotters/{serial}/screenshot.png  -> its last picture as PNG, when ffmpeg is installed
+//!   POST   /api/plotters/{serial}/tap?x=&y=[&long=true] -> one tap on its screen, at fractions (0 to 1) of its width and height
 //!   GET    /signal?plotter=<serial>&key=<n> -> WebSocket to the chartplotter's /ws/receiver/<n>
 //!   GET    /signal/furuno?plotter=<serial>  -> WebSocket to a Furuno unit's remote (see [`furuno`])
 //!
@@ -120,6 +121,7 @@ impl Remote {
                 get(screenshot_h264),
             )
             .route("/api/plotters/{serial}/screenshot.png", get(screenshot_png))
+            .route("/api/plotters/{serial}/tap", post(tap))
             .route("/signal", get(signal))
             .route("/signal/furuno", get(signal_furuno))
             .fallback(get(asset))
@@ -523,6 +525,39 @@ async fn screenshot(r: &Remote, serial: &str) -> Result<Vec<u8>, (StatusCode, St
     screen::key_frame(&r.feeds, &p, SCREENSHOT_WAIT)
         .await
         .map_err(|why| (StatusCode::GATEWAY_TIMEOUT, why.into()))
+}
+
+#[derive(Deserialize)]
+struct TapQuery {
+    x: f64,
+    y: f64,
+    #[serde(default)]
+    long: bool,
+}
+
+async fn tap(
+    State(r): State<Remote>,
+    Path(serial): Path<String>,
+    Query(q): Query<TapQuery>,
+) -> Response {
+    let Some(p) = r.discovery.get(&serial) else {
+        return fail(StatusCode::NOT_FOUND, "no such chartplotter");
+    };
+    if !(0.0..=1.0).contains(&q.x) || !(0.0..=1.0).contains(&q.y) {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            "x and y are fractions of the screen, 0 to 1",
+        );
+    }
+    let name = r.identity.1.clone();
+    // a task of its own: a client that hangs up drops this handler, which must not leave the finger down
+    let mac = r.nos_mac;
+    let tap = tokio::spawn(async move { screen::tap(&p, mac, name, q.x, q.y, q.long).await });
+    match tap.await {
+        Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
+        Ok(Err((status, e))) => fail(status, e),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
 }
 
 async fn screenshot_h264(State(r): State<Remote>, Path(serial): Path<String>) -> Response {

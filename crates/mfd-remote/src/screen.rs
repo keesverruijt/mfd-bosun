@@ -11,6 +11,7 @@
 
 use crate::h264;
 use axum::extract::ws::{Message, WebSocket};
+use axum::http::StatusCode;
 use futures_util::{SinkExt, StreamExt};
 use mfd_net::discovery::Plotter;
 use mfd_net::screen::{Access, Client, Control, Phase, RtspTransport, Screen};
@@ -855,6 +856,54 @@ pub async fn serve(
     }
     rtc.disconnect();
     log::info!("screen session for {serial} closed");
+}
+
+/// How long a unit gets to say that we may control it.
+const TAP_ACCESS_WAIT: Duration = Duration::from_millis(1500);
+
+/// One tap on the plotter's screen, at fractions of its width and height: for scripts and tests, which
+/// have no page to tap on. The error comes with the status to answer.
+pub async fn tap(
+    p: &Plotter,
+    mac: [u8; 6],
+    name: String,
+    x: f64,
+    y: f64,
+    long: bool,
+) -> Result<(), (StatusCode, String)> {
+    let broken = |e: std::io::Error| (StatusCode::BAD_GATEWAY, e.to_string());
+    let Some(screen) = &p.screen else {
+        return Err((
+            StatusCode::NOT_IMPLEMENTED,
+            "no taps on this chartplotter: its remote control goes straight from the browser"
+                .into(),
+        ));
+    };
+    let ask =
+        format!("allow \"{name}\" on the chartplotter's screen to control it, then try again");
+    let mut c = screen
+        .connect(p.addr.ip(), &Client { name, mac })
+        .await
+        .map_err(broken)?;
+    // a NOS unit that has not allowed us says nothing at all, and silently drops the tap
+    let mut access = c.access();
+    let allowed = access.wait_for(|a| matches!(a, Some(Access::Allowed)));
+    match tokio::time::timeout(TAP_ACCESS_WAIT, allowed).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(_)) => {
+            return Err((
+                StatusCode::BAD_GATEWAY,
+                "the chartplotter closed the connection".into(),
+            ))
+        }
+        Err(_) => return Err((StatusCode::FORBIDDEN, ask)),
+    }
+    handle(&mut c, &mut None, In::Tap(x, y, long))
+        .await
+        .map_err(broken)?;
+    // the unit reads the lift before the connection closes
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    Ok(())
 }
 
 #[cfg(test)]

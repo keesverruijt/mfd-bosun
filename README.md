@@ -94,6 +94,11 @@ Garmin and Raymarine units, whose screen passes through mfd-bosun, but not yet f
 screen goes straight to the browser. A screenshot can take a few seconds, and up to 15 while the
 chartplotter's own app watches its screen too. With `--password`, log in first.
 
+A script can tap the screen as well: `POST /remote/api/plotters/<serial>/tap?x=0.5&y=0.5` taps the
+middle of it (`x` and `y` are fractions of the width and height; `long=true` holds the tap). A unit
+that asks whether to allow remote control has to be answered on the unit itself first; until then the
+answer is an error (403).
+
 ## Options
 
 The most useful ones (`--help` shows them all):

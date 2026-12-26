@@ -20,6 +20,9 @@ pub fn config() -> Arc<ClientConfig> {
     static CONFIG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
     CONFIG
         .get_or_init(|| {
+            // deprecated for its lack of post-quantum algorithms, which no chartplotter asks for; the other
+            // provider, aws-lc-rs, would bring its C library into the musl cross builds
+            #[allow(deprecated)]
             let provider = Arc::new(rustls::crypto::ring::default_provider());
             let mut c = ClientConfig::builder_with_provider(provider.clone())
                 .with_safe_default_protocol_versions()

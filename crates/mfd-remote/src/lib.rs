@@ -551,17 +551,19 @@ async fn screenshot_png(State(r): State<Remote>, Path(serial): Path<String>) -> 
     };
     match to_png(&d).await {
         Ok(png) => ([(header::CONTENT_TYPE, "image/png")], png).into_response(),
-        Err(e) => {
+        Err((status, e)) => {
             log::info!("screenshot of {serial}: {e}");
-            fail(StatusCode::NOT_IMPLEMENTED, e)
+            fail(status, e)
         }
     }
 }
 
-/// An H.264 picture as PNG, by ffmpeg: there is no H.264 decoder in this program.
-async fn to_png(h264: &[u8]) -> Result<Vec<u8>, String> {
+/// An H.264 picture as PNG, by ffmpeg: there is no H.264 decoder in this program. The error comes with
+/// the status to answer: 501 only when there is no ffmpeg.
+async fn to_png(h264: &[u8]) -> Result<Vec<u8>, (StatusCode, String)> {
     use std::process::Stdio;
     use tokio::io::AsyncWriteExt;
+    let failed = |e: String| (StatusCode::INTERNAL_SERVER_ERROR, e);
     let mut child = tokio::process::Command::new("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-f", "h264", "-i", "pipe:0"])
         // the last picture: the stream may start with a black one (see screen::key_frame)
@@ -572,9 +574,19 @@ async fn to_png(h264: &[u8]) -> Result<Vec<u8>, String> {
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| {
-            format!("a PNG screenshot needs ffmpeg on the computer running mfd-bosun ({e}); screenshot.h264 works without it")
+            if e.kind() == std::io::ErrorKind::NotFound {
+                (
+                    StatusCode::NOT_IMPLEMENTED,
+                    "a PNG screenshot needs ffmpeg on the computer running mfd-bosun; screenshot.h264 works without it".into(),
+                )
+            } else {
+                failed(format!("ffmpeg does not start: {e}"))
+            }
         })?;
-    let mut stdin = child.stdin.take().ok_or("ffmpeg: no stdin")?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| failed("ffmpeg: no stdin".into()))?;
     let input = h264.to_vec();
     // written while the output is read, so that neither side waits for the other
     let writer = tokio::spawn(async move {
@@ -582,14 +594,14 @@ async fn to_png(h264: &[u8]) -> Result<Vec<u8>, String> {
     });
     let out = tokio::time::timeout(Duration::from_secs(10), child.wait_with_output())
         .await
-        .map_err(|_| "ffmpeg took too long".to_string())?
-        .map_err(|e| format!("ffmpeg: {e}"))?;
+        .map_err(|_| failed("ffmpeg took too long".into()))?
+        .map_err(|e| failed(format!("ffmpeg: {e}")))?;
     let _ = writer.await;
     if !out.status.success() || out.stdout.is_empty() {
-        return Err(format!(
+        return Err(failed(format!(
             "ffmpeg could not decode the picture: {}",
             String::from_utf8_lossy(&out.stderr).trim()
-        ));
+        )));
     }
     Ok(out.stdout)
 }

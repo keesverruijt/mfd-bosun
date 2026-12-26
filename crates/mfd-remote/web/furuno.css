@@ -19,7 +19,7 @@
 #pad {
   position: relative;
   flex: 1;
-  min-height: 160px;
+  min-height: 172px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   place-items: center;
@@ -31,11 +31,10 @@
   cursor: crosshair;
 }
 #pad.active { border-color: var(--accent); }
-#hint { color: var(--dim); font-size: 13px; text-align: center; padding: 1rem 3.5rem; pointer-events: none; }
+#hint { color: var(--dim); font-size: 13px; text-align: center; padding: 1rem 3.75rem; pointer-events: none; }
 
-/* SCROLL mode: the joystick's four directions, at the pad's edges */
-#pad .arrow { display: none; position: absolute; width: 52px; height: 52px; min-height: 0; padding: 10px; }
-#remote.scroll #pad .arrow { display: flex; }
+/* the joystick's four directions, at the pad's edges; the hint fits between them */
+#pad .arrow { display: flex; position: absolute; width: 52px; height: 52px; min-height: 0; padding: 10px; }
 #pad .arrow svg { width: 100%; height: 100%; fill: currentColor; }
 #pad .arrow[data-dy="-1"] { top: 6px; left: calc(50% - 26px); }
 #pad .arrow[data-dy="1"] { bottom: 6px; left: calc(50% - 26px); }

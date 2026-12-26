@@ -12,16 +12,20 @@ const remote = $('remote')
 const pad = $('pad')
 
 const serial = new URLSearchParams(location.search).get('plotter')
-// remote units per CSS pixel of a drag
-const SPEED = 1.5
+// remote units per CSS pixel of a drag. A TZMAP9 moves its cursor about 4 pixels (0.33 % of the screen's
+// width) per unit, so this is about a pixel of the screen per pixel of the drag.
+const SPEED = 0.25
+// and in SCROLL mode, where a drag pans the chart and need not land on anything
+const PAN_SPEED = 1.5
 // a long press, as the unit counts it (past its threshold)
 const LONG_MS = 1000
 // how far a pad touch may wander and still be a tap
 const TAP_SLOP = 6
 // two-finger drag per knob detent
 const DETENT_PX = 24
-// an arrow held in SCROLL mode: so far, this often
+// an arrow held: so far, this often; in SCROLL mode it pans, otherwise it nudges the cursor
 const PAN_STEP = 12
+const NUDGE_STEP = 1
 const PAN_MS = 60
 
 let ws = null
@@ -140,20 +144,22 @@ function setKeypad(on) {
   keypad = !!on
   $('keypad').setAttribute('aria-pressed', String(keypad))
   $('keypad-mode').textContent = keypad ? 'Scroll' : 'Cursor'
-  remote.classList.toggle('scroll', keypad)
   $('hint').textContent = keypad
     ? 'Drag or hold an arrow to pan · tap to push · two fingers to zoom'
-    : 'Drag to move the cursor · tap to push · two fingers to zoom'
+    : 'Drag or hold an arrow to move · tap to push · two fingers to zoom'
 }
 $('keypad').addEventListener('click', () => {
   setKeypad(!keypad)
   send({ keypad })
 })
 
-// SCROLL mode's arrows: the joystick held over, for as long as one is pressed
+// the arrows: the joystick held over, for as long as one is pressed
 for (const b of document.querySelectorAll('.arrow')) {
   let timer = null
-  const step = () => send({ pointer: { dx: Number(b.dataset.dx) * PAN_STEP, dy: Number(b.dataset.dy) * PAN_STEP } })
+  const step = () => {
+    const n = keypad ? PAN_STEP : NUDGE_STEP
+    send({ pointer: { dx: Number(b.dataset.dx) * n, dy: Number(b.dataset.dy) * n } })
+  }
   const up = () => {
     clearInterval(timer)
     timer = null
@@ -169,6 +175,8 @@ for (const b of document.querySelectorAll('.arrow')) {
     timer = setInterval(step, PAN_MS)
   })
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, up)
+  // Enter, Space or a screen reader: a click with no pointer press (detail 0) that has already moved it
+  b.addEventListener('click', (e) => { if (e.detail === 0) step() })
   b.addEventListener('contextmenu', (e) => e.preventDefault())
 }
 
@@ -214,8 +222,9 @@ pad.addEventListener('pointermove', (e) => {
   t.y = e.clientY
   moved += Math.abs(dx) + Math.abs(dy)
   if (touches.size === 1) {
-    pending.dx += dx * SPEED
-    pending.dy += dy * SPEED
+    const speed = keypad ? PAN_SPEED : SPEED
+    pending.dx += dx * speed
+    pending.dy += dy * speed
     frame ??= requestAnimationFrame(flush)
   } else if (touches.size === 2 && twoFingerY != null) {
     // fingers moving up zoom in, as the knob turned right does

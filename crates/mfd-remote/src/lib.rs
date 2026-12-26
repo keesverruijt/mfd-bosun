@@ -550,9 +550,13 @@ async fn tap(
         );
     }
     let name = r.identity.1.clone();
-    match screen::tap(&p, r.nos_mac, name, q.x, q.y, q.long).await {
-        Ok(()) => Json(json!({ "ok": true })).into_response(),
-        Err(e) => fail(StatusCode::BAD_GATEWAY, e),
+    // a task of its own: a client that hangs up drops this handler, which must not leave the finger down
+    let mac = r.nos_mac;
+    let tap = tokio::spawn(async move { screen::tap(&p, mac, name, q.x, q.y, q.long).await });
+    match tap.await {
+        Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
+        Ok(Err((status, e))) => fail(status, e),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 

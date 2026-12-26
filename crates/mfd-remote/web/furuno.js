@@ -15,6 +15,8 @@ const serial = new URLSearchParams(location.search).get('plotter')
 // remote units per CSS pixel of a drag. A TZMAP9 moves its cursor about 4 pixels (0.33 % of the screen's
 // width) per unit, so this is about a pixel of the screen per pixel of the drag.
 const SPEED = 0.25
+// and in SCROLL mode, where a drag pans the chart and need not land on anything
+const PAN_SPEED = 1.5
 // a long press, as the unit counts it (past its threshold)
 const LONG_MS = 1000
 // how far a pad touch may wander and still be a tap
@@ -173,6 +175,8 @@ for (const b of document.querySelectorAll('.arrow')) {
     timer = setInterval(step, PAN_MS)
   })
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, up)
+  // Enter, Space or a screen reader: a click with no pointer press (detail 0) that has already moved it
+  b.addEventListener('click', (e) => { if (e.detail === 0) step() })
   b.addEventListener('contextmenu', (e) => e.preventDefault())
 }
 
@@ -218,8 +222,9 @@ pad.addEventListener('pointermove', (e) => {
   t.y = e.clientY
   moved += Math.abs(dx) + Math.abs(dy)
   if (touches.size === 1) {
-    pending.dx += dx * SPEED
-    pending.dy += dy * SPEED
+    const speed = keypad ? PAN_SPEED : SPEED
+    pending.dx += dx * speed
+    pending.dy += dy * speed
     frame ??= requestAnimationFrame(flush)
   } else if (touches.size === 2 && twoFingerY != null) {
     // fingers moving up zoom in, as the knob turned right does

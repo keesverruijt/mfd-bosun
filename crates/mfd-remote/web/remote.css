@@ -82,7 +82,7 @@ body {
   padding: 0.9rem 1.4rem;
   font-size: 17px;
 }
-#retry {
+#retry, #list {
   position: absolute;
   left: 50%;
   top: calc(50% + 3rem);

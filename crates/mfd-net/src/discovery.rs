@@ -287,8 +287,7 @@ impl Discovery {
         g.versions.insert(ip, version.to_string());
         let mut changed = false;
         for p in g.plotters.values_mut() {
-            if p.addr.ip() == IpAddr::V4(ip) && (p.os_version.is_empty() || p.os_version == "0.0.0")
-            {
+            if p.addr.ip() == IpAddr::V4(ip) && p.os_version.is_empty() {
                 p.os_version = version.to_string();
                 changed = true;
             }
@@ -509,12 +508,12 @@ impl Discovery {
             _ => None,
         }
         .or(info.name);
-        // a NOS unit answers 0.0.0 over its control port; prefer the version it announced instead
+        // a NOS unit answers 0.0.0 over its control port: use the version it announced instead, or none
+        // when it announces nothing (on WiFi)
         let os_version = match addr.ip() {
-            IpAddr::V4(ip) if info.os_version.is_empty() || info.os_version == "0.0.0" => {
-                g.versions.get(&ip).cloned().unwrap_or(info.os_version)
-            }
-            _ => info.os_version,
+            _ if !info.os_version.is_empty() && info.os_version != "0.0.0" => info.os_version,
+            IpAddr::V4(ip) => g.versions.get(&ip).cloned().unwrap_or_default(),
+            _ => String::new(),
         };
         let changed = match g.plotters.get_mut(&info.serial) {
             Some(p) => {
@@ -890,6 +889,24 @@ mod tests {
         changes.mark_unchanged();
         d.answered("192.168.99.41:6633".parse().unwrap(), vulcan("VULCAN2"));
         assert_eq!(ids(), ["nos-Vulcan_12-VULCAN1", "nos-Vulcan_12-VULCAN2"]);
+    }
+
+    #[test]
+    fn a_nos_unit_that_announces_no_version_has_none() {
+        let d = Discovery {
+            inner: Default::default(),
+            changed: watch::channel(()).0,
+        };
+        let version = || d.list()[0].os_version.clone();
+        let addr: SocketAddr = "192.168.99.40:6633".parse().unwrap();
+
+        d.answered(addr, vulcan("Vulcan 12"));
+        assert_eq!(version(), "");
+        // announced later, and kept when it is probed again
+        d.set_os_version(Ipv4Addr::new(192, 168, 99, 40), "64.3.106");
+        assert_eq!(version(), "64.3.106");
+        d.answered(addr, vulcan("Vulcan 12"));
+        assert_eq!(version(), "64.3.106");
     }
 
     #[test]

@@ -8,7 +8,7 @@
 //! that; this needs no privilege. The makers do not tell a NOS unit apart (Texas Instruments chips are in
 //! much else): the session on 6633 does.
 
-use crate::netif::{self, Iface};
+use crate::netif::Iface;
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
@@ -22,13 +22,16 @@ const SETTLE: Duration = Duration::from_secs(3);
 /// Discard (RFC 863): nothing is to come of the packet itself.
 const DISCARD: u16 = 9;
 
-/// The addresses in the ARP table whose maker is one of a NOS unit's.
-pub async fn candidates() -> BTreeSet<Ipv4Addr> {
+/// A network to search: our address there, and all others.
+pub type Network = (Ipv4Addr, Vec<Ipv4Addr>);
+
+/// The addresses in the ARP table that are on one of these networks, and whose maker is one of a NOS unit's.
+pub async fn candidates(nets: &[Network]) -> BTreeSet<Ipv4Addr> {
     let table = tokio::task::spawn_blocking(table).await;
     match table {
         Ok(Ok(t)) => parse(&t)
             .into_iter()
-            .filter(|(_, mac)| may_be_nos(mac))
+            .filter(|(ip, mac)| may_be_nos(mac) && nets.iter().any(|(_, hosts)| hosts.contains(ip)))
             .map(|(ip, _)| ip)
             .collect(),
         Ok(Err(e)) => {
@@ -39,10 +42,10 @@ pub async fn candidates() -> BTreeSet<Ipv4Addr> {
     }
 }
 
-/// Has the system ask for every address of the networks this computer is on, to fill its ARP table.
-pub async fn ask_all() {
-    for (own, hosts) in networks(&netif::list()) {
-        let s = match tokio::net::UdpSocket::bind(SocketAddr::new(IpAddr::V4(own), 0)).await {
+/// Has the system ask for every address of these networks, to fill its ARP table.
+pub async fn ask_all(nets: &[Network]) {
+    for (own, hosts) in nets {
+        let s = match tokio::net::UdpSocket::bind(SocketAddr::new(IpAddr::V4(*own), 0)).await {
             Ok(s) => s,
             Err(e) => {
                 log::debug!("asking for the addresses around {own}: {e}");
@@ -52,15 +55,15 @@ pub async fn ask_all() {
         log::debug!("asking for {} addresses around {own}", hosts.len());
         for ip in hosts {
             // an address that nobody has may give an error for the packet before
-            let _ = s.send_to(&[0], (ip, DISCARD)).await;
+            let _ = s.send_to(&[0], (*ip, DISCARD)).await;
             tokio::time::sleep(PACE).await;
         }
     }
     tokio::time::sleep(SETTLE).await;
 }
 
-/// The networks to search, as our address there and all others: private ones of at most [`MAX_HOSTS`].
-fn networks(ifaces: &[Iface]) -> Vec<(Ipv4Addr, Vec<Ipv4Addr>)> {
+/// The networks to search, of those this computer is on: private ones of at most [`MAX_HOSTS`].
+pub fn networks(ifaces: &[Iface]) -> Vec<Network> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for (own, mask) in ifaces
@@ -71,7 +74,7 @@ fn networks(ifaces: &[Iface]) -> Vec<(Ipv4Addr, Vec<Ipv4Addr>)> {
         let (a, m) = (u32::from(own), u32::from(mask));
         // 169.254/16 is not private by this, and too large
         let last = !m;
-        if !own.is_private() || last < 3 || last - 1 > MAX_HOSTS || !seen.insert(a & m) {
+        if !own.is_private() || last < 3 || last - 1 > MAX_HOSTS || !seen.insert((a & m, m)) {
             continue;
         }
         let hosts = (1..last)
@@ -243,5 +246,12 @@ mod tests {
         assert_eq!(hosts[0], Ipv4Addr::new(192, 168, 1, 1));
         assert_eq!(hosts[252], Ipv4Addr::new(192, 168, 1, 254));
         assert!(!hosts.contains(own));
+
+        // one within the other: both, or the rest of the larger is missed
+        let nested = networks(&[
+            iface("eth0", &[([192, 168, 1, 10], [255, 255, 255, 128])]),
+            iface("wlan0", &[([192, 168, 1, 200], c)]),
+        ]);
+        assert_eq!(nested.len(), 2);
     }
 }

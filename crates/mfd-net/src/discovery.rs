@@ -209,7 +209,8 @@ impl Discovery {
 
     /// Searches the network for NOS units that do not announce themselves, soon and every
     /// [`SEARCH_INTERVAL`], also when some were found: a boat may have more.
-    pub fn search(&self) {
+    /// It goes on until the handle returned aborts it.
+    pub fn search(&self) -> tokio::task::AbortHandle {
         let d = self.clone();
         tokio::spawn(async move {
             tokio::time::sleep(SEARCH_DELAY).await;
@@ -217,21 +218,24 @@ impl Discovery {
             loop {
                 tick.tick().await;
                 // what the system knows already first: that takes no asking
-                d.try_neighbours().await;
-                neighbours::ask_all().await;
-                d.try_neighbours().await;
+                let nets = neighbours::networks(&crate::netif::list());
+                let mut tried = HashSet::new();
+                d.try_neighbours(&nets, &mut tried).await;
+                neighbours::ask_all(&nets).await;
+                d.try_neighbours(&nets, &mut tried).await;
             }
-        });
+        })
+        .abort_handle()
     }
 
-    /// Tries the addresses that may be a NOS unit's. One that is not is left alone until the next search,
+    /// Tries the addresses that may be a NOS unit's, except those already `tried`. One that is not is left alone until the next search,
     /// where a candidate would be probed every [`PROBE_INTERVAL`].
-    async fn try_neighbours(&self) {
-        let addrs: Vec<SocketAddr> = neighbours::candidates()
+    async fn try_neighbours(&self, nets: &[neighbours::Network], tried: &mut HashSet<SocketAddr>) {
+        let addrs: Vec<SocketAddr> = neighbours::candidates(nets)
             .await
             .into_iter()
             .map(|ip| SocketAddr::new(IpAddr::V4(ip), nos::PORT))
-            .filter(|a| !self.lock().candidates.contains(a))
+            .filter(|a| !self.lock().candidates.contains(a) && tried.insert(*a))
             .collect();
         for some in addrs.chunks(8) {
             futures_join_all(some.iter().map(|&addr| {

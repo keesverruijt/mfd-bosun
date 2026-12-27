@@ -67,6 +67,7 @@ impl std::error::Error for Error {}
 pub struct Bosun {
     remote: Remote,
     forwardscan: Option<ForwardScan>,
+    search: Option<tokio::task::AbortHandle>,
     router: Router,
 }
 
@@ -94,9 +95,7 @@ impl Bosun {
             discovery.add_address(SocketAddr::new(*ip, mfd_net::garmin::CONTROL_PORT));
             discovery.add_address(SocketAddr::new(*ip, mfd_net::furuno::PORT));
         }
-        if opts.search {
-            discovery.search();
-        }
+        let search = opts.search.then(|| discovery.search());
         let remote = Remote::new(
             discovery.clone(),
             credentials,
@@ -140,6 +139,7 @@ impl Bosun {
         Ok(Bosun {
             remote,
             forwardscan: fs,
+            search,
             router,
         })
     }
@@ -155,6 +155,9 @@ impl Bosun {
     }
 
     pub async fn stop(self) {
+        if let Some(s) = self.search {
+            s.abort();
+        }
         if let Some(fs) = self.forwardscan {
             fs.stop().await;
         }

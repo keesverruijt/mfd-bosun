@@ -42,6 +42,8 @@ pub struct Options {
     pub password: Option<String>,
     /// Chartplotters' addresses, for when they are not found by themselves
     pub plotters: Vec<IpAddr>,
+    /// Search the network for chartplotters that do not announce themselves (NOS units on WiFi)
+    pub search: bool,
     /// None: no ForwardScan
     pub forwardscan: Option<neon_forwardscan::Options>,
 }
@@ -65,6 +67,7 @@ impl std::error::Error for Error {}
 pub struct Bosun {
     remote: Remote,
     forwardscan: Option<ForwardScan>,
+    search: Option<tokio::task::AbortHandle>,
     router: Router,
 }
 
@@ -92,6 +95,7 @@ impl Bosun {
             discovery.add_address(SocketAddr::new(*ip, mfd_net::garmin::CONTROL_PORT));
             discovery.add_address(SocketAddr::new(*ip, mfd_net::furuno::PORT));
         }
+        let search = opts.search.then(|| discovery.search());
         let remote = Remote::new(
             discovery.clone(),
             credentials,
@@ -135,6 +139,7 @@ impl Bosun {
         Ok(Bosun {
             remote,
             forwardscan: fs,
+            search,
             router,
         })
     }
@@ -150,6 +155,9 @@ impl Bosun {
     }
 
     pub async fn stop(self) {
+        if let Some(s) = self.search {
+            s.abort();
+        }
         if let Some(fs) = self.forwardscan {
             fs.stop().await;
         }

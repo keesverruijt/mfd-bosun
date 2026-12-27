@@ -491,8 +491,19 @@ impl Discovery {
             }
             Err(e) => return self.probe_failed(addr, e.to_string()),
         };
+        self.answered(addr, info);
+    }
+
+    /// What answered a probe of `addr` goes in the list.
+    fn answered(&self, addr: SocketAddr, info: Found) {
         let mut g = self.lock();
         g.failing.remove(&addr);
+        // a NOS unit's id has its name in it: renamed, it is the same unit under another id
+        let before = g.plotters.len();
+        g.plotters.retain(|id, p| {
+            *id == info.serial || p.addr != addr || !matches!(p.screen, Some(Screen::Navico(_)))
+        });
+        let renamed = g.plotters.len() != before;
         let name = match addr.ip() {
             IpAddr::V4(ip) => g.names.get(&ip).cloned(),
             _ => None,
@@ -516,6 +527,10 @@ impl Discovery {
                     p.addr = addr;
                 }
                 if p.addr != addr {
+                    drop(g);
+                    if renamed {
+                        self.changed.send_replace(());
+                    }
                     return;
                 }
                 p.last_seen = Instant::now();
@@ -549,7 +564,7 @@ impl Discovery {
             }
         };
         drop(g);
-        if changed {
+        if changed || renamed {
             self.changed.send_replace(());
         }
     }
@@ -828,6 +843,53 @@ mod tests {
         assert_eq!(remote_for(&no_remote, servers.iter()), None);
         // a canboat on another bus
         assert_eq!(remote_for(&on_bus, servers[..1].iter()), None);
+    }
+
+    fn vulcan(name: &str) -> Found {
+        let n = nos::Info {
+            model: "Vulcan 12".into(),
+            name: name.into(),
+            firmware: "0.0.0".into(),
+            keys: Vec::new(),
+            width: 1280,
+            height: 800,
+        };
+        Found {
+            serial: nos_id(&n),
+            model: n.model.clone(),
+            brand: n.brand().to_string(),
+            os_version: n.firmware.clone(),
+            name: Some(n.name.clone()),
+            can_control: true,
+            screen: Some(Screen::Navico(n)),
+        }
+    }
+
+    #[test]
+    fn a_renamed_nos_unit_is_listed_once() {
+        let d = Discovery {
+            inner: Default::default(),
+            changed: watch::channel(()).0,
+        };
+        let ids = || d.list().into_iter().map(|p| p.serial).collect::<Vec<_>>();
+        let cable: SocketAddr = "192.168.99.40:6633".parse().unwrap();
+        let wifi: SocketAddr = "192.168.99.196:6633".parse().unwrap();
+
+        d.answered(wifi, vulcan("Vulcan 12"));
+        d.answered(cable, vulcan("Vulcan 12"));
+        assert_eq!(ids(), ["nos-Vulcan_12-Vulcan_12"]);
+
+        // the address it is not listed at answers with the new name first
+        d.answered(cable, vulcan("VULCAN1"));
+        let mut changes = d.subscribe();
+        d.answered(wifi, vulcan("VULCAN1"));
+        assert_eq!(ids(), ["nos-Vulcan_12-VULCAN1"]);
+        assert!(changes.has_changed().unwrap());
+
+        // another unit of that model stays
+        changes.mark_unchanged();
+        d.answered("192.168.99.41:6633".parse().unwrap(), vulcan("VULCAN2"));
+        assert_eq!(ids(), ["nos-Vulcan_12-VULCAN1", "nos-Vulcan_12-VULCAN2"]);
     }
 
     #[test]

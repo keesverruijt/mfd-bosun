@@ -29,6 +29,8 @@ pub const SERVICE_TYPE: &str = "_neonapi._tcp.local.";
 const PROBE_INTERVAL: Duration = Duration::from_secs(15);
 /// Between two searches of the whole network.
 const SEARCH_INTERVAL: Duration = Duration::from_secs(300);
+/// Before the first one: a unit keeps the address it is found at first, and mDNS gives the one by cable.
+const SEARCH_DELAY: Duration = Duration::from_secs(10);
 pub const OFFLINE_AFTER: Duration = Duration::from_secs(40);
 pub const FORGET_AFTER: Duration = Duration::from_secs(3600);
 
@@ -205,11 +207,12 @@ impl Discovery {
         }
     }
 
-    /// Searches the network for NOS units that do not announce themselves, now and every
+    /// Searches the network for NOS units that do not announce themselves, soon and every
     /// [`SEARCH_INTERVAL`], also when some were found: a boat may have more.
     pub fn search(&self) {
         let d = self.clone();
         tokio::spawn(async move {
+            tokio::time::sleep(SEARCH_DELAY).await;
             let mut tick = tokio::time::interval(SEARCH_INTERVAL);
             loop {
                 tick.tick().await;
@@ -235,7 +238,10 @@ impl Discovery {
                 let d = self.clone();
                 async move {
                     match nos::info(addr).await {
-                        Ok(_) => d.add_address(addr),
+                        Ok(i) => {
+                            log::info!("found {} at {addr} by searching the network", i.model);
+                            d.add_address(addr);
+                        }
                         Err(e) => log::debug!("no NOS unit at {addr}: {e}"),
                     }
                 }

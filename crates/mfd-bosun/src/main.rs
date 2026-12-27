@@ -35,6 +35,9 @@ struct Args {
     /// given more than once
     #[arg(long = "plotter", value_name = "IP")]
     plotters: Vec<IpAddr>,
+    /// Do not search the network for chartplotters that do not announce themselves (NOS units on WiFi)
+    #[arg(long)]
+    no_search: bool,
     /// No ForwardScan
     #[arg(long)]
     no_forwardscan: bool,
@@ -88,6 +91,7 @@ async fn main() {
             .unwrap_or_else(|| credentials::default_dir(APP)),
         password: args.password.clone(),
         plotters: args.plotters.clone(),
+        search: !args.no_search,
         forwardscan: (!args.no_forwardscan).then(|| neon_forwardscan::Options {
             interface: args.interface.clone(),
             add_link_local: !args.no_link_local,

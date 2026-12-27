@@ -42,6 +42,8 @@ pub struct Options {
     pub password: Option<String>,
     /// Chartplotters' addresses, for when they are not found by themselves
     pub plotters: Vec<IpAddr>,
+    /// Search the network for chartplotters that do not announce themselves (NOS units on WiFi)
+    pub search: bool,
     /// None: no ForwardScan
     pub forwardscan: Option<neon_forwardscan::Options>,
 }
@@ -91,6 +93,9 @@ impl Bosun {
             discovery.add_address(SocketAddr::new(*ip, mfd_net::nos::PORT));
             discovery.add_address(SocketAddr::new(*ip, mfd_net::garmin::CONTROL_PORT));
             discovery.add_address(SocketAddr::new(*ip, mfd_net::furuno::PORT));
+        }
+        if opts.search {
+            discovery.search();
         }
         let remote = Remote::new(
             discovery.clone(),

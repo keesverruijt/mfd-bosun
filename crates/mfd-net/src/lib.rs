@@ -12,6 +12,7 @@ pub mod garmin;
 pub mod garmin_userdata;
 pub mod http;
 pub mod link;
+mod neighbours;
 pub mod netif;
 pub mod nos;
 pub mod raymarine;

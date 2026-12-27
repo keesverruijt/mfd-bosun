@@ -108,10 +108,16 @@ The most useful ones (`--help` shows them all):
 | `-p, --port N` | the web page's port (default 6022) |
 | `--password TEXT` | require a password to open the remote screens (see Security) |
 | `--plotter IP` | a chartplotter's address, if it is not found by itself; can be repeated |
+| `--no-search` | do not search the network for chartplotters that do not announce themselves (see below) |
 | `--no-forwardscan` | turn ForwardScan off |
 | `--read-only` | the page can show ForwardScan but not change its settings |
 | `--no-advertise` | no ForwardScan tile on the chartplotters |
 | `-v` | more logging |
+
+The older B&G, Simrad and Lowrance (NOS) units do not announce themselves when they are on the boat's
+network by WiFi only. To find those too, mfd-bosun asks for every address on the network when it starts
+and every five minutes, and tries the ones that may be such a unit. It does this only on a home-sized
+network (up to 254 addresses). A chartplotter that is still not found can be given with `--plotter`.
 
 ## Security
 

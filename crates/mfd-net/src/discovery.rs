@@ -9,6 +9,8 @@
 //! bus; they can be driven through a canboat running the `mcu006` quirk on that bus, which advertises
 //! `_canboat._tcp` (see [`crate::furuno`] and [`crate::canboat`]).
 //!
+//! NOS units that do not announce themselves, as on WiFi, can be searched for ([`Discovery::search`]).
+//!
 //! Chartplotters are keyed by serial number. Every known one is probed again now and then; one that has not
 //! answered for [`OFFLINE_AFTER`] shows as offline, and is forgotten after [`FORGET_AFTER`]. Addresses can
 //! also be given by hand ([`Discovery::add_address`]), for a network where mDNS does not pass.
@@ -21,10 +23,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
-use crate::{api, canboat, furuno, garmin, nos, raymarine, screen::Screen};
+use crate::{api, canboat, furuno, garmin, neighbours, nos, raymarine, screen::Screen};
 
 pub const SERVICE_TYPE: &str = "_neonapi._tcp.local.";
 const PROBE_INTERVAL: Duration = Duration::from_secs(15);
+/// Between two searches of the whole network.
+const SEARCH_INTERVAL: Duration = Duration::from_secs(300);
 pub const OFFLINE_AFTER: Duration = Duration::from_secs(40);
 pub const FORGET_AFTER: Duration = Duration::from_secs(3600);
 
@@ -198,6 +202,45 @@ impl Discovery {
         }
         if self.lock().candidates.insert(addr) {
             tokio::spawn(self.clone().probe(addr));
+        }
+    }
+
+    /// Searches the network for NOS units that do not announce themselves, now and every
+    /// [`SEARCH_INTERVAL`], also when some were found: a boat may have more.
+    pub fn search(&self) {
+        let d = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(SEARCH_INTERVAL);
+            loop {
+                tick.tick().await;
+                // what the system knows already first: that takes no asking
+                d.try_neighbours().await;
+                neighbours::ask_all().await;
+                d.try_neighbours().await;
+            }
+        });
+    }
+
+    /// Tries the addresses that may be a NOS unit's. One that is not is left alone until the next search,
+    /// where a candidate would be probed every [`PROBE_INTERVAL`].
+    async fn try_neighbours(&self) {
+        let addrs: Vec<SocketAddr> = neighbours::candidates()
+            .await
+            .into_iter()
+            .map(|ip| SocketAddr::new(IpAddr::V4(ip), nos::PORT))
+            .filter(|a| !self.lock().candidates.contains(a))
+            .collect();
+        for some in addrs.chunks(8) {
+            futures_join_all(some.iter().map(|&addr| {
+                let d = self.clone();
+                async move {
+                    match nos::info(addr).await {
+                        Ok(_) => d.add_address(addr),
+                        Err(e) => log::debug!("no NOS unit at {addr}: {e}"),
+                    }
+                }
+            }))
+            .await;
         }
     }
 

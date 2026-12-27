@@ -9,7 +9,7 @@ const brands = { bandg: 'B&G', simrad: 'Simrad', lowrance: 'Lowrance', raymarine
 
 function plotterCard(p) {
   const brand = brands[p.brand] ?? p.brand
-  const detail = [p.name !== p.model ? `${brand} ${p.model}` : brand, p.address, `v${p.osVersion}`].filter(Boolean)
+  const detail = [p.name !== p.model ? `${brand} ${p.model}` : brand, p.address, p.osVersion && `v${p.osVersion}`].filter(Boolean)
   const s = encodeURIComponent(p.serial)
   // waypoints and files need its password known, and it on; an older NOS unit takes no files, but gives
   // its own backups (the vendor's app's)

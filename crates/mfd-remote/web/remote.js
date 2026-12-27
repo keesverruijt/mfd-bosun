@@ -15,6 +15,7 @@ const center = $('center')
 const touch = $('touch')
 const startBtn = $('start')
 const retryBtn = $('retry')
+const listLink = $('list')
 const statusEl = $('status')
 const logEl = $('log')
 const panel = $('panel')
@@ -73,6 +74,7 @@ function teardown() {
   lostTimer = null
   startBtn.hidden = true
   retryBtn.hidden = true
+  listLink.hidden = true
   session?.close()
   session = null
   streaming = false
@@ -137,7 +139,7 @@ function connect() {
         retryBtn.hidden = false
       } else if (e.code === CLOSE_UNKNOWN) {
         setStatus('chartplotter not found — is it on?', true)
-        scheduleRetry()
+        findAgain(me)
       } else if (!streaming) {
         setStatus(e.reason || `disconnected (${e.code})`, true)
         // a refused login shows as a WebSocket that never opened
@@ -156,6 +158,31 @@ function scheduleRetry() {
     retry = null
     connect()
   }, 5000)
+}
+
+// A chartplotter that is off stays in the list: keep trying it. One that is not in the list may never come
+// back under this id (a renamed NOS unit has another one): offer the list, and only look there for it.
+async function findAgain(me) {
+  let p
+  try {
+    p = await plotter()
+  } catch {
+    if (session === me) scheduleRetry()
+    return
+  }
+  if (session !== me) return
+  if (p) return listLink.hidden ? scheduleRetry() : connect()
+  showNotListed()
+  clearTimeout(retry)
+  retry = setTimeout(() => {
+    retry = null
+    findAgain(me)
+  }, 5000)
+}
+
+function showNotListed() {
+  setStatus('chartplotter not found — is it on, or was it renamed?', true)
+  listLink.hidden = false
 }
 
 // --- the password -----------------------------------------------------------------------------------
@@ -621,10 +648,11 @@ async function start() {
     return
   }
   if (!p) {
-    setStatus('chartplotter not found — is it on?', true)
+    showNotListed()
     setTimeout(start, 5000)
     return
   }
+  listLink.hidden = true
   nos = p.kind === 'nos'
   if (nos) {
     for (const e of document.querySelectorAll('.neon-only')) e.hidden = true
